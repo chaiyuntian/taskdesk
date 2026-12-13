@@ -28,7 +28,11 @@ The list is a pinned catalog (`server/speech/catalog.json`, from `@handy-compute
 
 Transcribe with lists the catalog's three picks for the person's languages, **Recommended**, **Faster** and **More accurate** (plus models already downloaded); picking one downloads and selects it. The picks come from the person's languages ("Your languages") and the hardware tier (CPU or GPU), using reference benchmarks (word error per language, seconds per 30 s of speech). The rules are `recommend` in `server/speech/catalog.ts`.
 
-A fresh server with no speech to text at all downloads the recommended model for English and German once, a minute after start (`speechFirstRun` in `server/dictate.ts`; `TASKDESK_SPEECH_AUTO=off` stops it).
+Nothing downloads a model by itself: a too-big model fills the CPU and voice messages break off. Apple Speech on the Mac and iPhone is the default; Settings › Voice offers only local models that fit this machine (`fitsMachine` in `server/speech/catalog.ts`). `speechFirstRun` in `server/dictate.ts` downloads the recommended model once only with `TASKDESK_SPEECH_AUTO=on`.
+
+Each downloaded model is then timed once on a three-second test clip (`server/speech/bench.ts`, results in `<data>/speech/bench.json`, per number of cores). One that needs more than 20 s for it is too slow for this machine and Automatic skips it; whisper.cpp on a server is marked the same way when a short clip runs into its time limit (30 s, or twice the clip's length), or when even the light models were too slow. With nothing usable left, Automatic says "Local speech to text is too slow on this server" in Settings › Voice and the mic hides, instead of every voice message running into a timeout. A model picked by hand always runs.
+
+A request that is cancelled or runs out of time stops the engine itself (whisper-server or the speech worker ends and starts fresh for the next request), so nothing queues behind work nobody waits for.
 
 Measured on an 8-core server CPU (no GPU): Canary 180M Flash about 0.7 s, Parakeet Ultra about 1.2 s for a 10–20 s voice message.
 
@@ -52,6 +56,8 @@ Every engine's text gets the same fixes:
 | Mac | whisper.cpp large-v3-turbo on the Mac itself; nothing leaves the machine (never OpenRouter; OpenAI only with `TASKDESK_SECRET_OPENAI_KEY`) | |
 
 Without an OpenRouter key, voice messages use `gpt-transcribe` like dictation. Settings: `TASKDESK_VOICE_STT_MODEL` (an OpenRouter speech model, or `off`), `TASKDESK_STT_MODEL`, `TASKDESK_STT_RETRY_MODEL`, `TASKDESK_VOICE_STT_WAIT_MS`, `TASKDESK_VOICE_MERGE_WAIT_MS`.
+
+**Your language**: with one language (or a fixed one), these engines get it as Whisper's two-letter code ("pt-BR" is "pt"; `legacyLanguage` in `server/dictate.ts`), so they do not have to detect it. Several languages, or one Whisper does not know: the engine detects. An engine that refuses the code (Voxtral knows fewer languages than Whisper: Hebrew, Swahili, Welsh and others get a 400) is asked once more without it and detects. The cloud prompt's hint that German and English are often mixed goes only to German, English and detected speech; every other language gets the vocabulary alone.
 
 **Too-short check** (`looksCut` in `server/dictate.ts`): complete transcripts have 2.3 or more words per second of loud audio. Transcripts with skipped sentences had 0.3 to 0.9. Below 1.2 words per second (and at least 4 s of speech), the next engine transcribes the recording again, and the longer text wins.
 
